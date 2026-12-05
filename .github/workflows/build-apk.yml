@@ -4,18 +4,40 @@ name: Build For Sara APK
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches:
+      - main
 
 jobs:
   build:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout
+      - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Extract project ZIP
-        run: unzip -o ForSara_Ready_For_Repo.zip -d .
+        id: extract
+        shell: bash
+        run: |
+          mapfile -t ZIP_FILES < <(find . -maxdepth 1 -type f -iname 'ForSara*.zip' -print)
+
+          if [ "${#ZIP_FILES[@]}" -ne 1 ]; then
+            echo "::error::Expected exactly one ForSara*.zip file in repository root, found ${#ZIP_FILES[@]}."
+            printf '%s\n' "${ZIP_FILES[@]}"
+            exit 1
+          fi
+
+          unzip -o "${ZIP_FILES[0]}" -d .
+
+          PROJECT_SETTINGS="$(find . -type f -name settings.gradle -not -path '*/.gradle/*' -print -quit)"
+
+          if [ -z "$PROJECT_SETTINGS" ]; then
+            echo "::error::Could not find settings.gradle after extracting ZIP."
+            exit 1
+          fi
+
+          PROJECT_DIR="$(dirname "$PROJECT_SETTINGS")"
+          echo "project_dir=$PROJECT_DIR" >> "$GITHUB_OUTPUT"
 
       - name: Setup Java
         uses: actions/setup-java@v4
@@ -25,22 +47,25 @@ jobs:
 
       - name: Setup Android SDK
         uses: android-actions/setup-android@v3
-        with:
-          accept-android-sdk-licenses: true
-          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
 
-      - name: Build APK
-        working-directory: ForSara_Android_Project
-        run: gradle --no-daemon assembleDebug
+      - name: Build Debug APK
+        env:
+          PROJECT_DIR: ${{ steps.extract.outputs.project_dir }}
+        run: |
+          cd "$PROJECT_DIR"
+          gradle --no-daemon assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
           name: For-Sara-APK
-          path: ForSara_Android_Project/app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ steps.extract.outputs.project_dir }}/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
